@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 from app.runner import run_batch
 
 app = FastAPI(title="auto_web_svc", version="0.1.0")
+DEFAULT_REPORT_PATH = Path("data/reports/last_run.json")
 
 
 class BatchRequest(BaseModel):
@@ -17,7 +19,7 @@ class BatchRequest(BaseModel):
     processed_dir: str = "data/processed"
     failed_dir: str = "data/failed"
     log_file: str = "data/logs/sample.log"
-    report_path: str = "data/reports/last_run.json"
+    report_path: str = str(DEFAULT_REPORT_PATH)
 
 
 def require_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
@@ -34,9 +36,35 @@ def require_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Ke
         )
 
 
+def read_report(report_path: Path) -> dict[str, Any]:
+    if not report_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No batch report found",
+        )
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Stored batch report is unreadable",
+        ) from exc
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Stored batch report is malformed",
+        )
+    return data
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/reports/latest", dependencies=[Depends(require_api_key)])
+def latest_report() -> dict[str, Any]:
+    return read_report(DEFAULT_REPORT_PATH)
 
 
 @app.post("/batch/run", dependencies=[Depends(require_api_key)])
